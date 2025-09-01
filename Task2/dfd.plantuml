@@ -1,0 +1,79 @@
+@startuml
+title DFD: Потоки данных и меры защиты в целевой архитектуре
+
+actor User as user
+actor ExternalPartner as partner
+
+' ---------------------------
+' Финтех-домен
+rectangle "1. Финтех-домен\nтег: FIN_PRIVATE" as F1 {
+  process F1_proc as "Транзакции / кредиты / счета"
+  database F1_store as "Финтех БД\n(шифрование, RBAC)"
+}
+
+' ---------------------------
+' Медицинский домен (без медкарт)
+rectangle "2. Медицинский домен (клиники)\nтег: MED_OPERATIONAL" as M1 {
+  process M1_proc as "Операции, персонал, инвентарь"
+  database M1_store as "БД клиник\n(шифрование, RBAC)"
+}
+
+' ---------------------------
+' Фармацевтика и электроника
+rectangle "3. Фармацевтика и электроника\nтег: SUPPLY_CHAIN" as P1 {
+  process P1_proc as "Поставки / логистика"
+  database P1_store as "БД/Файлы поставщиков\n(шифрование, API токены)"
+}
+
+' ---------------------------
+' ИИ-домен
+rectangle "4. ИИ-домен\nтег: AI_FEATURES" as A1 {
+  process A1_proc as "ML pipeline / обучение"
+  database A1_store as "Feature Store\n(шифрование, RBAC, версионирование)"
+}
+
+' ---------------------------
+' Data Platform (Lake/Lakehouse/Semantic Layer)
+rectangle "5. Общая платформа данных\nтег: CORE_DATA" as D1 {
+  process D1_proc as "CDC / Kafka / ETL / Семантический слой"
+  database D1_store as "Data Lakehouse\n(шифрование, ACID, RBAC, lineage)"
+}
+
+' ---------------------------
+' Корпоративный домен (Head Office)
+rectangle "6. Корпоративный домен\nтег: CORP_REPORTING" as H1 {
+  process H1_proc as "Финансовая и управленческая отчётность"
+  database H1_store as "Отчётные витрины\n(шифрование, RBAC)"
+}
+
+' ---------------------------
+' Self-Service Portal
+rectangle "7. Портал самообслуживания\nтег: ANALYTICS" as S1 {
+  process S1_proc as "Конструирование отчётов / BI"
+}
+
+' ---------------------------
+' Потоки данных
+user -[#blue]-> S1_proc : TLS
+S1_proc -[#green]-> D1_proc : RBAC/OAuth2
+
+F1_proc -[#blue]-> D1_proc : CDC → Kafka (TLS, шифрование)
+F1_store -[#green]-> F1_proc : RBAC
+
+M1_proc -[#blue]-> D1_proc : CDC/API → Kafka (TLS)
+M1_store -[#green]-> M1_proc : RBAC
+
+P1_proc -[#blue]-> D1_proc : API → Kafka (TLS, подписи)
+P1_store -[#green]-> P1_proc : RBAC
+
+A1_proc -[#blue]-> D1_proc : Публикация признаков (TLS, RBAC)
+A1_store -[#green]-> A1_proc : RBAC
+
+D1_proc -[#green]-> H1_proc : Data Products (RBAC, SLA)
+H1_proc -[#green]-> H1_store : Шифрование, RBAC
+
+D1_proc -[#green]-> S1_proc : Data Products / Semantic Layer (RBAC, Audit)
+
+partner -[#blue]-> P1_proc : TLS/API токены
+
+@enduml

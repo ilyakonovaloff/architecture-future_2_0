@@ -1,0 +1,72 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(bu, "Бизнес-пользователь (домены)", "Просмотр и конструирование отчётов в витрине данных")
+Person(de, "Data Engineer", "Создаёт и эксплуатирует Data Products / пайплайны")
+Person(ds, "Data Scientist", "Разрабатывает ML/ИИ-модели и использует Feature Store")
+
+System_Boundary(s1, "Будущее 2.0 — ландшафт данных (целевая архитектура)") {
+  Container(app_portal, "Портал самообслуживания (Self-Service Data Portal)", "Web app", "Пользовательский портал для конструирования отчётов, каталога, RBAC, запросов к Data Products / Семантический слой")
+  Container(sem_layer, "Семантический слой / Data API (Data Products)", "API / GraphQL / SQL endpoints", "Унифицированная бизнес-логика для аналитики. Доменные Data Products предоставляют чистые схемы данных с гарантией уровня обслуживания (SLA)")
+  Container(catalog, "Data Catalog & Governance", "Catalog (Amundsen/Atlas/Glue-like)", "Каталог метаданных, политик доступа, data lineage, PII метки")
+  Container(auth, "Auth & Access Control", "IAM / ZTNA", "RBAC/ABAC, PII маскирование, аудит")
+  Container(lake, "Data Lake (сырые данные)", "Object storage (S3/HDFS/Blob)", "Незашумлённые исходные снимки и CDC-стримы. Источник истины для доменов")
+  Container(lakehouse, "Data Lakehouse (готовые данные)", "Delta/Parquet Lakehouse", "Хранилище очищенных, преобразованных доменных наборов — поддержка ACID, временные версии данных, высокопроизводительные запросы")
+  Container(warehouse_reporting, "Analytical DWH (reporting)", "Columnar MPP / Cloud DW", "Отдельный аналитический DWH/аналитическая витрина для тяжёлых агрегатов и исторических отчётов. Может быть частично унаследован от легаси")
+  Container(kafka, "Event Bus / Streaming", "Kafka / Pulsar", "Механизм CDC/сообщений для синхронизации и real-time потоков")
+  Container(cdc, "CDC / Ingestion (Debezium / Connect / Kafka Connect)", "Service", "Снимает изменения из источников (Legacy SQL Server, Fintech DBs, Clinic systems) → Kafka → Lake")
+  Container(etl, "Orchestration & Batch/Streaming ETL", "Airflow / Spark / Flink", "Оркестрирует пайплайны: raw → bronze → silver → gold.")
+  Container(feature_store, "Feature Store (ML)", "Feature store", "Хранилище признаков для ML/ИИ-сервисов (реальное время + оффлайн)")
+  Container(ml_platform, "ML Platform / Model Serving", "Kubernetes / KFServing", "Тренировка/развёртывание моделей, CI/CD моделей")
+  Container(legacy_dwh, "Legacy DWH (SQL Server 2008)", "MS SQL Server (legacy)", "Историческое хранилище со вложенной бизнес-логикой — исходный источник для миграции")
+  Container(powerbi, "Power BI (для отдельных отчётов)", "BI tool", "Существующие отчёты, постепенно мигрирующие на портал и Data Products")
+  Container(integration_bus, "Интеграционная шина (Camel) — transitional", "Apache Camel", "Существующие интеграции. Фасад для внешних систем пока сохраняется")
+  Container(fintech, "Финтех-сервисы (банк)", "Microservices (Golang/Java)", "Source-of-record финансовых транзакций, счетов, кредитов")
+  Container(clinic_apps, "Клинические приложения (операторы)", "PowerBuilder / новые приложения", "Интерфейс операторов, генерирует медицинские и операционные данные (мед. карты НЕ для аналитики)")
+  Container(ai_services, "ИИ-сервисы (медицинские)", "Python services", "Специализированные модели для диагностики и помощи врачам; используют feature store и lakehouse")
+  Container(pharma, "Интеграция: фармацевтика / электроника", "External company APIs", "Новые источники данных о поставках, изделиях, спецификациях")
+  Container(sec_monitor, "Security & Audit", "SIEM / Audit logs", "Аналитика доступа, DLP, мониторинг подозрительных операций")
+}
+
+' Relationships
+Rel(bu, app_portal, "Использует", "HTTPS")
+Rel(bu, powerbi, "Временно использует", "HTTPS / Embedding")
+Rel(de, sem_layer, "Развивает / Публикует Data Products", "API / SQL")
+Rel(ds, feature_store, "Читает/Пишет признаки", "gRPC/HTTP")
+Rel(ds, ml_platform, "Тренирует/развёртывает модели", "Kube API")
+
+Rel(app_portal, sem_layer, "Запросы (SQL/GraphQL) → агрегированные Data Products", "HTTPS / OAuth2")
+Rel(app_portal, catalog, "Поиск датасетов, data lineage, доступы", "HTTPS")
+Rel(app_portal, auth, "Auth (SSO, RBAC)", "OIDC / SAML")
+
+Rel(sem_layer, warehouse_reporting, "Запросы/агрегации (batch/interactive)", "SQL")
+Rel(sem_layer, lakehouse, "Запросы готовых датасетов", "SQL")
+Rel(sem_layer, feature_store, "Получает/публикует признаки", "API")
+
+Rel(kafka, lake, "Event sink (raw events/CDC)", "Object+Stream")
+Rel(cdc, kafka, "CDC → events", "Kafka")
+Rel(legacy_dwh, cdc, "Debezium/CDC (read-only)", "JDBC / Binlog (if available)")
+Rel(fintech, cdc, "CDC/Events", "JDBC → Kafka")
+Rel(clinic_apps, cdc, "Events / Logs (операционные)", "CDC / API")
+Rel(pharma, kafka, "Интеграция через API → Events", "HTTP → Kafka / Batch")
+Rel(integration_bus, kafka, "Трансляция интеграционных сообщений", "Kafka connect / Camel adapters")
+
+Rel(etl, lake, "Читает сырые данные", "Spark/Parquet")
+Rel(etl, lakehouse, "Оркестрация трансформаций", "Airflow → Spark")
+Rel(etl, sem_layer, "Выгрузка и обновление Data Products", "API")
+Rel(etl, warehouse_reporting, "Загрузка/обновление тяжелых агрегатов", "Batch SQL")
+
+Rel(ai_services, feature_store, "Запрашивает признаки (real-time/offline)", "API")
+Rel(ai_services, lakehouse, "Использует готовые датасеты для обучения", "SQL/Parquet")
+
+Rel(auth, sem_layer, "Соблюдение RBAC, PII правил", "OAuth2")
+Rel(catalog, sem_layer, "Публикует метаданные", "API")
+Rel(catalog, lakehouse, "Сбор метаданных", "API")
+Rel(sec_monitor, kafka, "Логи и события доступа", "Log stream")
+Rel(sec_monitor, auth, "События авторизации", "Log stream")
+
+Rel(powerbi, sem_layer, "Запросы через Семантический слой / экспорт", "DirectQuery / API")
+Rel(legacy_dwh, lake, "Снэпшоты / экспорт (миграции)", "Экспорт батчами")
+
+
+@enduml
